@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Biblioteca - CRUD</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;color:#222}
+  nav button{padding:.5rem 1rem;border:1px solid #bbb;background:#f4f4f4;cursor:pointer;border-radius:6px 6px 0 0}
+  nav button.on{background:#2563eb;color:#fff;border-color:#2563eb}
+  form{display:flex;flex-wrap:wrap;gap:.6rem;margin:1rem 0;padding:1rem;background:#f7f7f9;border-radius:8px}
+  label{display:flex;flex-direction:column;font-size:.85rem;gap:.2rem}
+  input,select{padding:.4rem;border:1px solid #bbb;border-radius:4px}
+  button{cursor:pointer}
+  .acc{align-self:end;display:flex;gap:.4rem}
+  .acc button,td button{padding:.4rem .8rem;border:0;border-radius:4px;background:#2563eb;color:#fff}
+  td button.del{background:#dc2626}
+  table{width:100%;border-collapse:collapse}
+  th,td{padding:.5rem;border-bottom:1px solid #ddd;text-align:left}
+  #msg{color:#dc2626;min-height:1.2rem}
+</style>
+</head>
+<body>
+<h1>📚 Biblioteca</h1>
+<nav id="tabs"></nav>
+<p id="msg"></p>
+<form id="form"></form>
+<table><thead id="head"></thead><tbody id="body"></tbody></table>
+
+<script>
+let meta, actual, editId = null, rows = [];
+const $ = id => document.getElementById(id);
+
+async function api(url, method = 'GET', body) {
+  const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' },
+                               body: body ? JSON.stringify(body) : undefined });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+
+async function init() {
+  meta = await api('/api/meta');
+  $('tabs').innerHTML = Object.entries(meta)
+    .map(([k, v]) => `<button data-t="${k}">${v.label}</button>`).join('');
+  $('tabs').onclick = e => e.target.dataset.t && cambiar(e.target.dataset.t);
+  cambiar(Object.keys(meta)[0]);
+}
+
+async function cambiar(t) {
+  actual = t; editId = null; $('msg').textContent = '';
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  await pintarForm();
+  await cargar();
+}
+
+async function pintarForm() {
+  const campos = await Promise.all(meta[actual].fields.map(async f => {
+    if (f.type === 'select') {
+      const opts = await api('/api/' + f.fk);
+      return `<label>${f.label}<select name="${f.name}" required>
+        <option value="">-- elegir --</option>
+        ${opts.map(o => `<option value="${o.id}">${o[f.show]}</option>`).join('')}</select></label>`;
+    }
+    return `<label>${f.label}<input name="${f.name}" type="${f.type}" ${f.required ? 'required' : ''}></label>`;
+  }));
+  $('form').innerHTML = campos.join('') +
+    `<div class="acc"><button type="submit" id="ok">Guardar</button>
+     <button type="button" id="cancel" style="background:#6b7280">Limpiar</button></div>`;
+  $('cancel').onclick = () => { editId = null; $('form').reset(); $('ok').textContent = 'Guardar'; };
+}
+
+async function cargar() {
+  rows = await api('/api/' + actual);
+  const cols = rows.length ? Object.keys(rows[0]).filter(c => !c.endsWith('_id')) : ['id'];
+  $('head').innerHTML = '<tr>' + cols.map(c => `<th>${c}</th>`).join('') + '<th></th></tr>';
+  $('body').innerHTML = rows.map(r => '<tr>' + cols.map(c => `<td>${r[c] ?? ''}</td>`).join('') +
+    `<td><button onclick="editar(${r.id})">Editar</button> <button class="del" onclick="borrar(${r.id})">Borrar</button></td></tr>`).join('');
+}
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const datos = Object.fromEntries(new FormData($('form')));
+  try {
+    if (editId) await api(`/api/${actual}/${editId}`, 'PUT', datos);   // UPDATE
+    else await api('/api/' + actual, 'POST', datos);                   // CREATE
+    $('msg').textContent = '';
+    editId = null; $('form').reset(); $('ok').textContent = 'Guardar';
+    await pintarForm(); await cargar();
+  } catch (err) { $('msg').textContent = err.message; }
+};
+
+function editar(id) {
+  const r = rows.find(x => x.id === id);
+  editId = id;
+  meta[actual].fields.forEach(f => $('form').elements[f.name].value = r[f.name] ?? '');
+  $('ok').textContent = 'Actualizar';
+}
+
+async function borrar(id) {
+  if (!confirm('¿Eliminar el registro?')) return;
+  try { await api(`/api/${actual}/${id}`, 'DELETE'); $('msg').textContent = ''; await cargar(); }
+  catch (err) { $('msg').textContent = err.message; }
+}
+
+init();
+</script>
+</body>
+</html>
